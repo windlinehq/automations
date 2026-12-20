@@ -34,8 +34,8 @@ export class Scheduler {
         due INTEGER, requested TEXT
       );
       DROP INDEX IF EXISTS schedules;
-      CREATE INDEX IF NOT EXISTS active_due ON jobs(due,id) WHERE status='active' AND requested IS NULL AND due IS NOT NULL;
-      CREATE INDEX IF NOT EXISTS active_requested ON jobs(due,id) WHERE status='active' AND requested IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS active_due ON jobs(due) WHERE status='active' AND requested IS NULL AND due IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS active_requested ON jobs(due) WHERE status='active' AND requested IS NOT NULL;
       CREATE INDEX IF NOT EXISTS sessions ON jobs(session,owner);
       CREATE TABLE IF NOT EXISTS history (
         id INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
@@ -221,15 +221,12 @@ export class Scheduler {
   async tick(now = Date.now()) {
     await this.reconcile(now);
     if (this.stopping || this.ctx.config.get().enabled === false) return;
-    const due = this.db.query<{ id: string }, [number]>(`SELECT id FROM (
-        SELECT id, due FROM (
-          SELECT id, due FROM jobs WHERE status='active' AND requested IS NOT NULL ORDER BY due, id LIMIT 32
-        )
-        UNION ALL
-        SELECT id, due FROM (
-          SELECT id, due FROM jobs WHERE status='active' AND requested IS NULL AND due IS NOT NULL AND due<=? ORDER BY due, id LIMIT 32
-        )
-      ) ORDER BY due, id LIMIT 32`).all(now);
+    // Merge the two disjoint indexes, keeping insertion order when due times tie.
+    const due = this.db.query<{ id: string }, [number]>(`
+      SELECT id, due, rowid FROM jobs WHERE status='active' AND requested IS NOT NULL
+      UNION ALL
+      SELECT id, due, rowid FROM jobs WHERE status='active' AND requested IS NULL AND due<=?
+      ORDER BY due, rowid LIMIT 32`).all(now);
     for (const { id } of due) {
       if (this.stopping || this.ctx.config.get().enabled === false) break;
       const claimed = this.claim(id, now);

@@ -163,7 +163,8 @@ test("orders mixed manual, event, due, due-and-requested, and future-requested j
   await f.first.tick(when + 2000);
   const delivered = f.deliveries.map(d => d.backgroundContext?.backgroundId);
   expect(delivered).toEqual([
-    ...[reqManual.id, reqEvent.id].sort(),
+    reqManual.id,
+    reqEvent.id,
     dueEarly.id,
     dueAndReq.id,
     dueLate.id,
@@ -211,7 +212,7 @@ test("enforces the 32-job batch boundary across mixed requested and due jobs", a
   }
 
   const now = when + 50000;
-  const expected = [...reqManualIds.sort(), ...dueOnlyIds, ...dueAndReqIds, ...futureReqIds];
+  const expected = [...reqManualIds, ...dueOnlyIds, ...dueAndReqIds, ...futureReqIds];
   await f.first.tick(now);
   expect(f.deliveries.map(d => d.backgroundContext?.backgroundId)).toEqual(expected.slice(0, 32));
   await f.first.tick(now);
