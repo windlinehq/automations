@@ -177,8 +177,8 @@ function formatResult(cli: PluginCliHost | undefined, action: ActionName, data: 
         return [
           String(item.runId ?? "-"),
           styledStatus,
-          String(item.startedAt ?? ""),
-          String(item.finishedAt ?? "-"),
+          typeof item.started === "number" ? new Date(item.started).toISOString() : "-",
+          typeof item.finished === "number" ? new Date(item.finished).toISOString() : "-",
         ];
       }),
       { rawColumns: [1] },

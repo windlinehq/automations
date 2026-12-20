@@ -25,6 +25,14 @@ test("automations CLI supports structured commands, legacy JSON syntax, help, an
   expect(await runAutomationsCli(invoke(["sess_1", '{"action":"list"}']), execute)).toBe(0);
   expect(JSON.parse(out.at(-1)!)[0].id).toBe("auto_1");
 
+  const terminal = { ...plain, ui: { ...plain.ui, color: true } };
+  const history = [{ runId: "run_1", status: "completed", started: 1000, finished: 3000 }];
+  expect(await runAutomationsCli(invoke(["history", "sess_1", "auto_1"], terminal), async () => history)).toBe(0);
+  expect(out.at(-1)).toContain("1970-01-01T00:00:01.000Z");
+  expect(out.at(-1)).toContain("1970-01-01T00:00:03.000Z");
+  expect(await runAutomationsCli(invoke(["history", "sess_1", "auto_1", "--json"], terminal), async () => history)).toBe(0);
+  expect(JSON.parse(out.at(-1)!)).toEqual(history);
+
   // Structured create command
   expect(await runAutomationsCli(invoke([
     "create", "sess_1", "--name", "Daily", "--cron", "0 9 * * *", "--prompt", "Brief", "--json",
