@@ -1,0 +1,44 @@
+{
+  "name": "windline-automations",
+  "shortname": "automations",
+  "displayName": "Automations",
+  "entry": "src/index.ts",
+  "provides": ["tools@1"],
+  "require": ["agent@1"],
+  "hooks": ["agent@1:RunEnded", "agent@1:SessionDelete"],
+  "permissions": [
+    "agent.background.execute", "agent.sessions.*", "inference.run",
+    "automations.manage", "config.plugins.windline-automations.read",
+    "config.plugins.windline-automations.write"
+  ],
+  "config": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Automations",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": {
+        "type": "boolean", "default": true, "title": "Run automations",
+        "description": "Turn deliveries on or off without deleting schedules.",
+        "x-windline": { "editable": true, "live": true }
+      },
+      "timezone": {
+        "type": "string", "minLength": 1, "maxLength": 100, "default": "UTC",
+        "title": "Default time zone",
+        "description": "IANA time zone for new recurring schedules.",
+        "x-windline": { "editable": true, "live": true }
+      },
+      "maxPerSession": {
+        "type": "integer", "minimum": 1, "maximum": 100, "default": 25,
+        "title": "Maximum saved automations per session",
+        "x-windline": { "editable": true, "live": true }
+      },
+      "allowedPermissions": {
+        "type": "array", "uniqueItems": true,
+        "items": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)*$" },
+        "description": "Additional exact permission nodes available for new background jobs. Removing a node also restricts existing jobs.",
+        "default": []
+      }
+    }
+  }
+}
