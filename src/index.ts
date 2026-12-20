@@ -115,7 +115,7 @@ export default {
   init(ctx) {
     context = ctx;
     scheduler = new Scheduler(ctx);
-    scheduler.start();
+    if (!ctx.cliInvocation) scheduler.start();
   },
   async run(invocation) {
     if (!scheduler) throw new Error("Automations scheduler is not running.");

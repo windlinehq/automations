@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtempDisposable, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { startCore } from "@windline/core";
+import { createPluginCliHost, startCore } from "@windline/core";
 import type { AgentScope, InferenceRunRequest, InferenceScopeProvider, PluginContext, PluginDefinition, ToolResult } from "@windline/sdk";
 
 test.each(["queue", "interrupt"])("a trusted Agent turn schedules delivery in %s mode in the same session through Core", async delivery => {
@@ -111,3 +111,127 @@ test.each(["queue", "interrupt"])("a trusted Agent turn schedules delivery in %s
     await core.stop();
   }
 }, 10000);
+
+test("cliInvocation does not start a second scheduler or claim due jobs, while preserving CLI management and session cleanup", async () => {
+  await using tmp = await mkdtempDisposable(join(tmpdir(), "windline-auto-cli-"));
+  const home = tmp.path;
+  const plugins = join(home, "plugins");
+  const fixture = join(plugins, "fixture");
+  await mkdir(fixture, { recursive: true });
+  await symlink(resolve(import.meta.dir, ".."), join(plugins, "windline-automations"));
+  await symlink(resolve(import.meta.dir, "../../agent"), join(plugins, "windline-agent"));
+  await writeFile(join(fixture, "windline.json"), JSON.stringify({
+    name: "fixture", entry: "index.js", provides: ["inference@1"], want: ["agent@1", "tools@1"],
+  }));
+
+  let inferenceCalls = 0;
+  const delivered = Promise.withResolvers<InferenceRunRequest>();
+  const inference: InferenceScopeProvider = {
+    getCapabilities: () => ({
+      provider: "fixture", label: "Fixture", supportsTools: true, supportsStreaming: true,
+      supportsStructuredOutput: false, supportsImages: false, canDisableNativeTools: true,
+      nativeToolsDisabled: true, unmediatedNativeTools: [], triggersOwnCompaction: false,
+      exposesCompactionBoundary: false,
+    }),
+    listModels: () => [{ provider: "fixture", id: "model", label: "model", supportsTools: true }],
+    async run(_, request) {
+      inferenceCalls++;
+      delivered.resolve(request);
+      return { reason: "stop", text: "done" };
+    },
+  };
+  let ctx!: PluginContext;
+  const entry = join(fixture, "index.js");
+  await writeFile(entry, "export default {};");
+  Object.assign((await import(entry)).default, {
+    init(context) { ctx = context; },
+    scopes: { "inference@1": inference },
+  } satisfies PluginDefinition);
+
+  const call = <K extends keyof AgentScope>(method: K, ...args: Parameters<NonNullable<AgentScope[K]>>) =>
+    ctx.scope("agent@1").call(method, ...args) as ReturnType<NonNullable<AgentScope[K]>>;
+  const dbPath = join(home, "data/windline-automations/automations.sqlite");
+  let sessionId!: string;
+  let cleanupSessionId!: string;
+  let jobId!: string;
+
+  // 1. CLI invocation: manage jobs & keep Core open past the 1s tick interval without claiming jobs.
+  const cliCore = await startCore({ home, log() {}, cliInvocation: true });
+  try {
+    expect(cliCore.rejected).toEqual([]);
+    const p = cliCore.permissions;
+    p.attachPrincipal("plugin:windline-agent", "root");
+    const service = p.createUser("automation-service");
+    p.attachPrincipal("plugin:windline-automations", service.id);
+    for (const node of ["agent.background.execute", "agent.sessions.*", "automations.manage", "inference.run"]) {
+      p.grantUserPermission(service.id, node);
+    }
+    const rootToken = cliCore.getRootCliToken();
+    const { delegation } = ctx.tokens.signDelegation({ token: rootToken, plugin: "windline-agent" });
+    const project = await call("createProject", { name: "Test", workspaceDir: home, delegation });
+    sessionId = (await call("createSession", {
+      projectId: project.id, model: { provider: "fixture", model: "model" }, approvalMode: "bypass", delegation,
+    })).id;
+    cleanupSessionId = (await call("createSession", {
+      projectId: project.id, model: { provider: "fixture", model: "model" }, approvalMode: "bypass", delegation,
+    })).id;
+
+    const out: string[] = [];
+    const err: string[] = [];
+    const cli = createPluginCliHost({
+      interactive: false,
+      io: { out: (line) => out.push(line), err: (line) => err.push(line) },
+    });
+    expect(await cliCore.runPlugin("windline-automations", [
+      "create", sessionId, "--name", "Pending CLI job", "--event", "manual", "--prompt", "Run from runtime.", "--json",
+    ], cli)).toBe(0);
+    jobId = JSON.parse(out.at(-1)!).id;
+    expect(await cliCore.runPlugin("windline-automations", ["run", sessionId, jobId, "--json"], cli)).toBe(0);
+    expect(JSON.parse(out.at(-1)!).pending).toBe("manual");
+
+    // Wait past the 1000ms scheduler interval while the CLI Core remains open.
+    await Bun.sleep(1300);
+    expect(inferenceCalls).toBe(0);
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      expect(db.query("SELECT id FROM history").all()).toEqual([]);
+      expect(db.query("SELECT requested FROM jobs WHERE id=?").get(jobId)).toEqual({ requested: "manual" });
+    } finally {
+      db.close();
+    }
+
+    // Session deletion during CLI invocation still cleans up jobs in automations.sqlite.
+    expect(await cliCore.runPlugin("windline-automations", [
+      "create", cleanupSessionId, "--name", "Ephemeral", "--event", "manual", "--prompt", "Cleanup.", "--json",
+    ], cli)).toBe(0);
+    await call("deleteSession", cleanupSessionId, { delegation });
+    const dbAfterDelete = new Database(dbPath, { readonly: true });
+    try {
+      expect(dbAfterDelete.query("SELECT id FROM jobs WHERE session=?").all(cleanupSessionId)).toEqual([]);
+    } finally {
+      dbAfterDelete.close();
+    }
+    expect(err).toEqual([]);
+  } finally {
+    await cliCore.stop();
+  }
+
+  // 2. Actual runtime start claims and delivers the pending job.
+  const runtimeCore = await startCore({ home, log() {} });
+  try {
+    expect(runtimeCore.rejected).toEqual([]);
+    const wake = await delivered.promise;
+    expect(wake.handoff?.sessionId).toBe(sessionId);
+    expect(inferenceCalls).toBe(1);
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      for (let i = 0; i < 100 && !db.query("SELECT 1 FROM history WHERE finished IS NOT NULL").get(); i++)
+        await Bun.sleep(20);
+      expect(db.query("SELECT job,status FROM history").get()).toEqual({ job: jobId, status: "completed" });
+    } finally {
+      db.close();
+    }
+  } finally {
+    await runtimeCore.stop();
+  }
+}, 15000);

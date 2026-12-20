@@ -93,7 +93,9 @@ windline plugin automations "$SESSION_ID" '{"action":"list"}'
 Core runs plugin CLI commands as `root`, so the CLI only manages root-owned
 sessions. Other session owners manage their own jobs through chat. Legacy JSON
 mode requires the session ID and a single JSON object argument, bypasses
-interactive prompts, and always prints JSON.
+interactive prompts, and always prints JSON. CLI invocations open the database
+for management and session cleanup without starting a second delivery scheduler,
+so deliveries stay owned by the running runtime.
 
 ## Operations and permissions
 
