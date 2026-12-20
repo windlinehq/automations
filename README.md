@@ -68,15 +68,32 @@ optional `input` object. Agent's tool permissions and approvals still apply.
 | `history` | Shows up to 50 recent deliveries for `id`, including Agent run IDs, status, timestamps in Unix milliseconds and error codes. |
 | `delete` | Deletes a job and its history by `id`. Cancel an active run first. |
 
-The plugin CLI accepts the session ID and the same JSON input. Core runs the CLI
-as root, so use it for root-owned sessions. Other owners manage their own jobs
-through chat. A script can request a manual delivery with `run`.
+The plugin CLI provides structured subcommands, `--help` usage, and an
+interactive menu when run with no arguments on a TTY (`windline plugin automations`).
+Add `--json` for machine-readable output; redirected or non-color output also
+prints JSON.
+
+```sh
+windline plugin automations create "$SESSION_ID" \
+  --name "Weekday summary" \
+  --cron "0 8 * * 1-5" \
+  --timezone America/New_York \
+  --prompt "Summarize decisions and unfinished work from this session."
+windline plugin automations list "$SESSION_ID"
+windline plugin automations history "$SESSION_ID" "$JOB_ID"
+windline plugin automations run "$SESSION_ID" "$JOB_ID" --json
+```
+
+Legacy raw JSON input is still accepted for scripts:
 
 ```sh
 windline plugin automations "$SESSION_ID" '{"action":"list"}'
-windline plugin automations "$SESSION_ID" '{"action":"history","id":"JOB_ID"}'
-windline plugin automations "$SESSION_ID" '{"action":"run","id":"JOB_ID"}'
 ```
+
+Core runs plugin CLI commands as `root`, so the CLI only manages root-owned
+sessions. Other session owners manage their own jobs through chat. Legacy JSON
+mode requires the session ID and a single JSON object argument, bypasses
+interactive prompts, and always prints JSON.
 
 ## Operations and permissions
 
