@@ -18,8 +18,9 @@ bun ../core/bin/windline.ts permission grant automation-service \
   agent.background.execute 'agent.sessions.*' inference.run automations.manage
 ```
 
-Grant the session owner `automations.manage`, `inference.run` and write access to
-the target session (`agent.sessions.SESSION_ID.write`). Limit the service account
+Grant the session owner `automations.manage`, `inference.run` and either
+`agent.background.own` for all their own sessions or `agent.sessions.SESSION_ID.write`
+for each target session. Limit the service account
 to specific session write nodes instead of `agent.sessions.*` when possible.
 If Agent has an exposed tool allowlist, include `windline-automations/automation`.
 Restart Windline to load the plugin. A running runtime is required for delivery.

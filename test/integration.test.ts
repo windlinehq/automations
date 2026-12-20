@@ -56,7 +56,12 @@ test.each(["queue", "interrupt"])("a trusted Agent turn schedules delivery in %s
     for (const node of ["agent.background.execute", "agent.sessions.*", "automations.manage", "inference.run"]) {
       p.grantUserPermission(service.id, node);
     }
-    const { token } = core.tokens.mint({ userId: "root" });
+    const owner = p.createUser("owner");
+    for (const node of ["agent.projects.write", "agent.projects.read", "agent.sessions.create",
+      "agent.background.own", "automations.manage", "inference.run"]) {
+      p.grantUserPermission(owner.id, node);
+    }
+    const { token } = core.tokens.mint({ userId: owner.id });
     const { delegation } = ctx.tokens.signDelegation({ token, plugin: "windline-agent" });
     const call = <K extends keyof AgentScope>(method: K, ...args: Parameters<NonNullable<AgentScope[K]>>) =>
       ctx.scope("agent@1").call(method, ...args) as ReturnType<NonNullable<AgentScope[K]>>;
@@ -65,7 +70,7 @@ test.each(["queue", "interrupt"])("a trusted Agent turn schedules delivery in %s
       projectId: project.id, model: { provider: "fixture", model: "model" }, approvalMode: "bypass", delegation,
     });
     const spoof = await ctx.scopes.call("tools@1", "windline-automations", "invokeTool", {
-      sessionId, name: "automation", input: { action: "list" }, callId: "x", ownerInitiated: true, ownerUserId: "root", runId: "x",
+      sessionId, name: "automation", input: { action: "list" }, callId: "x", ownerInitiated: true, ownerUserId: owner.id, runId: "x",
     });
     expect(spoof).toMatchObject({ errorCode: "TOOL_PERMISSION_DENIED" });
     await call("sendMessage", {
@@ -83,7 +88,7 @@ test.each(["queue", "interrupt"])("a trusted Agent turn schedules delivery in %s
     expect(JSON.stringify(wake.handoff?.entries.at(-1))).toContain("Review the release.");
     if (!wake.runId) throw new Error("Missing run ID");
     expect(await call("getRun", wake.runId, { delegation })).toMatchObject({
-      backgroundId: job.id, backgroundOwnerUserId: "root", caller: "plugin:windline-automations", untrusted: true,
+      backgroundId: job.id, backgroundOwnerUserId: owner.id, caller: "plugin:windline-automations", untrusted: true,
     });
     const db = new Database(join(home, "data/windline-automations/automations.sqlite"), { readonly: true });
     try {

@@ -75,10 +75,15 @@ export class Scheduler {
     const info = await this.call("getSessionOwner", session);
     if (!info.exists || info.ownerUserId !== owner || (dispatch && info.status !== "active"))
       throw new Error("An active session owned by the caller is required.");
-    for (const node of [permission, agentPermissions.sessionWrite(session)]) {
-      if (!this.ctx.permissions.check({ userId: owner, caller: "plugin:" + this.ctx.name, permission: node }).allowed)
-        throw new Error("Missing " + node + " permission.");
-    }
+    const caller = "plugin:" + this.ctx.name;
+    if (!this.ctx.permissions.check({ userId: owner, caller, permission }).allowed)
+      throw new Error("Missing " + permission + " permission.");
+    const write = agentPermissions.sessionWrite(session);
+    if (!this.ctx.permissions.check({ principal: caller, permission: write }).allowed)
+      throw new Error("Automations requires write access to the session.");
+    if (!this.ctx.permissions.check({ userId: owner, permission: "agent.background.own" }).allowed &&
+        !this.ctx.permissions.check({ userId: owner, permission: write }).allowed)
+      throw new Error("Background access to this session is required.");
   }
 
   private active(id: string) {
