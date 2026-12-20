@@ -3,6 +3,7 @@ import type {
   AgentRunEndedEvent, AgentSessionDeleteEvent, PluginContext, PluginDefinition, ToolErrorCode, ToolResult, ToolRunRecord, ToolsScopeProvider,
 } from "@windline/sdk";
 import { spec } from "./commands";
+import { runAutomationsCli } from "./cli";
 import { Scheduler } from "./scheduler";
 
 let scheduler: Scheduler | undefined;
@@ -116,12 +117,9 @@ export default {
     scheduler = new Scheduler(ctx);
     scheduler.start();
   },
-  async run({ args, userId }) {
-    const [session, json] = args;
-    if (!scheduler || args.length !== 2 || !session || !json)
-      throw new Error('Usage: windline plugin automations SESSION_ID \'{"action":"list"}\'');
-    const command = JSON.parse(json);
-    console.log(JSON.stringify(await scheduler.execute(session, userId, command), null, 2));
+  async run(invocation) {
+    if (!scheduler) throw new Error("Automations scheduler is not running.");
+    return runAutomationsCli(invocation, (session, owner, command) => scheduler!.execute(session, owner, command));
   },
   async unload() {
     for (const controller of active.values()) controller.abort();
