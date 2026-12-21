@@ -2,7 +2,7 @@
 
 Schedule a prompt or a tool call in the current Windline session. The plugin consumes
 `agent@1`, exposes one `tools@1` tool named `automation` and stores its own schedules
-and run history in SQLite. It requires Core and Agent with background-job support from SDK 0.4.0, and depends on the published `@windline/sdk` 0.5.1 package.
+and run history in SQLite. It requires Core and Agent with background-job support from SDK 0.4.0, and depends on the published `@windline/sdk` 0.6.0 package.
 
 ## Install
 
