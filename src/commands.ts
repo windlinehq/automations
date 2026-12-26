@@ -56,6 +56,15 @@ function timestamp(at: string) {
   return Date.parse(at);
 }
 
+export function validateTimeZone(value: string): string | undefined {
+  if (!value || value.length > 100) return "Enter a valid IANA time zone, such as UTC or America/New_York.";
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: value });
+  } catch {
+    return "Enter a valid IANA time zone, such as UTC or America/New_York.";
+  }
+}
+
 export function nextTime(job: Definition, now: number): number | null {
   if (job.at) return timestamp(job.at);
   if (!job.cron) return null;

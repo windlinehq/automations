@@ -25,6 +25,22 @@ to specific session write nodes instead of `agent.sessions.*` when possible.
 If Agent has an exposed tool allowlist, include `windline-automations/automation`.
 Restart Windline to load the plugin. A running runtime is required for delivery.
 
+### Configure automation defaults
+
+Run `windline plugin automations setup` in a terminal, or choose `setup` from
+the Automations menu. Choose whether schedules can deliver jobs, the default
+IANA time zone for new or replaced cron schedules, and the maximum number of
+saved automations per session. Disabling delivery keeps saved schedules. Lowering
+the limit affects new schedules and keeps existing ones.
+
+If Automations has an attached service account, it needs
+`config.plugins.windline-automations.read` and
+`config.plugins.windline-automations.write` to save. Manage background job
+permissions separately under [Operations and permissions](#operations-and-permissions).
+Review the summary and explicitly confirm to save. Press Ctrl-C to cancel.
+The wizard requires a terminal and takes no options. Run
+`windline plugin reload automations` after saving, or start the runtime if it is stopped.
+
 ## Use in chat
 
 Ask the agent to use `automation` to remind you at a specific time, summarize a

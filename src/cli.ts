@@ -1,8 +1,11 @@
 import type { CliDocSpec, PluginCliHost, PluginRunInvocation } from "@windline/sdk";
+import { configPermissions } from "@windline/sdk";
+import { validateTimeZone } from "./commands";
 
 export type ExecuteAutomation = (sessionId: string, userId: string, command: unknown) => Promise<unknown>;
 
 const usage = `Usage
+  windline plugin automations setup
   windline plugin automations list <session-id> [--json]
   windline plugin automations get <session-id> <id> [--json]
   windline plugin automations create <session-id> --name <name> (--prompt <text> | --tool <name> [--input <json>]) (--at <iso> | --cron <expr> [--timezone <tz>] | --event <kind>) [--delivery <queue|interrupt>] [--json]
@@ -14,6 +17,13 @@ export const automationsCliDoc: CliDocSpec = {
   title: "Windline Automations",
   command: "windline plugin automations",
   sections: [
+    {
+      title: "Configuration",
+      commands: [{
+        name: "setup", hint: "Set delivery, time zone and per-session limits",
+        tip: "Requires an interactive terminal. Review the settings before saving.",
+      }],
+    },
     {
       title: "Inspect",
       commands: [
@@ -245,6 +255,63 @@ async function promptScheduleFlags(cli: PluginCliHost): Promise<string[]> {
   return ["--name", name, ...triggerArgs, ...targetArgs, "--delivery", delivery];
 }
 
+async function setupAutomations({ context, token, userId }: PluginRunInvocation, cli: PluginCliHost): Promise<number> {
+  if (userId !== "root") throw new Error("Run setup from the local Windline CLI.");
+  const principal = `plugin:${context.name}`;
+  const account = context.permissions.resolvePrincipal(principal);
+  if (account !== null) {
+    const missing = [configPermissions.read(context.name), configPermissions.write(context.name)]
+      .filter(permission => !context.permissions.check({ userId: account, permission }).allowed);
+    if (missing.length) {
+      const id = JSON.stringify(account);
+      throw new Error(`Automations setup requires ${missing.join(" and ")} for ${principal}, bound to ${id}. ` +
+        `Review its access with windline permission list ${id}. ` +
+        `If you choose to authorize setup, add missing grants with windline permission grant ${id} ${missing.join(" ")}. ` +
+        "Existing denies still take precedence.");
+    }
+  }
+  const current = await context.config.describe(token, context.name);
+  if (!current.writable) throw new Error("Automations configuration is read-only for this CLI invocation.");
+
+  const savedEnabled = current.values.enabled !== false;
+  const savedTimezone = String(current.values.timezone ?? "UTC");
+  const savedLimit = Number(current.values.maxPerSession ?? 25);
+  const deliveryChoices = [
+    { value: "enabled", label: "Enabled", hint: "Saved schedules can deliver jobs" },
+    { value: "disabled", label: "Disabled", hint: "Pause delivery and keep saved schedules" },
+  ];
+  if (!savedEnabled) deliveryChoices.reverse();
+  const enabled = await cli.prompts.select("Automation delivery", deliveryChoices) === "enabled";
+  const timezone = await cli.prompts.text("Default time zone for cron schedules", {
+    initialValue: savedTimezone,
+    validate: validateTimeZone,
+  });
+  const maxPerSession = Number(await cli.prompts.text("Maximum saved automations per session", {
+    initialValue: String(savedLimit),
+    validate: value => /^\d{1,3}$/.test(value) && Number(value) >= 1 && Number(value) <= 100
+      ? undefined : "Enter a whole number from 1 to 100.",
+  }));
+  const patch = {
+    ...(enabled !== savedEnabled ? { enabled } : {}),
+    ...(timezone !== savedTimezone ? { timezone } : {}),
+    ...(maxPerSession !== savedLimit ? { maxPerSession } : {}),
+  };
+  if (!Object.keys(patch).length) {
+    cli.io.out("Automations already use these settings.");
+    return 0;
+  }
+  cli.io.out(cli.keyValues([
+    ["Automation delivery", enabled ? "Enabled" : "Disabled"],
+    ["Default cron time zone", cli.terminalLine(timezone)],
+    ["Maximum saved automations per session", String(maxPerSession)],
+  ]));
+  if (enabled && !savedEnabled) cli.io.out("Existing schedules can deliver jobs again after these settings take effect.");
+  if (!await cli.prompts.confirm("Save these Automations settings?", false)) return 0;
+  await context.config.patch(token, context.name, current.revision, patch);
+  cli.io.out("Saved. Run windline plugin reload automations to apply changes, or start the runtime.");
+  return 0;
+}
+
 export async function runAutomationsCli(
   invocation: PluginRunInvocation,
   execute: ExecuteAutomation,
@@ -281,7 +348,7 @@ export async function runAutomationsCli(
   }
 
   // Legacy syntax: windline plugin automations <session-id> '<json>'
-  if (args.length === 2 && args[0] && !actionNames.includes(args[0] as ActionName) && args[1]?.trimStart().startsWith("{")) {
+  if (args.length === 2 && args[0] && args[0] !== "setup" && !actionNames.includes(args[0] as ActionName) && args[1]?.trimStart().startsWith("{")) {
     const command = JSON.parse(args[1]);
     out(cli, JSON.stringify(await execute(args[0], userId, command), null, 2));
     return 0;
@@ -299,6 +366,13 @@ export async function runAutomationsCli(
       if (!picked) return 0;
       args = picked;
       guided = true;
+    }
+
+    if (args[0] === "setup") {
+      if (!cli?.interactive || args.length !== 1) {
+        throw new UsageError("Run windline plugin automations setup without options in an interactive terminal.", ["setup"]);
+      }
+      return await setupAutomations(invocation, cli);
     }
 
     const action = args[0] as ActionName;

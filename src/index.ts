@@ -2,7 +2,7 @@ import { TOOLS_EDITABLE_FIELDS } from "@windline/sdk";
 import type {
   AgentRunEndedEvent, AgentSessionDeleteEvent, PluginContext, PluginDefinition, ToolErrorCode, ToolResult, ToolRunRecord, ToolsScopeProvider,
 } from "@windline/sdk";
-import { spec } from "./commands";
+import { spec, validateTimeZone } from "./commands";
 import { runAutomationsCli } from "./cli";
 import { Scheduler } from "./scheduler";
 
@@ -91,10 +91,8 @@ export default {
   editableFields: TOOLS_EDITABLE_FIELDS,
   config: {
     validate(values) {
-      if (values.timezone !== undefined) {
-        try { new Intl.DateTimeFormat("en", { timeZone: String(values.timezone) }); }
-        catch { throw new Error("Invalid automation time zone."); }
-      }
+      if (values.timezone !== undefined && validateTimeZone(String(values.timezone)))
+        throw new Error("Invalid automation time zone.");
     },
   },
   hooks: {

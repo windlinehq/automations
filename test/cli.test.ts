@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { createPluginCliHost } from "@windline/core";
+import { mkdir, mkdtempDisposable, readFile, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createPluginCliHost, startCore } from "@windline/core";
+import { PromptCancelled } from "../../core/src/cli-prompts";
 import type { CliPrompts, PluginContext, PluginRunInvocation } from "@windline/sdk";
 import { runAutomationsCli } from "../src/cli";
 
@@ -67,4 +71,91 @@ test("automations CLI supports structured commands, legacy JSON syntax, help, an
   expect(await runAutomationsCli(invoke([], interactive), execute)).toBe(0);
   expect(calls.at(-1)?.command).toEqual({ action: "delete", id: "auto_1" });
   expect(answers).toHaveLength(0);
+});
+
+test("Automations setup confirms a revision-checked edit and preserves the permission ceiling", async () => {
+  await using temp = await mkdtempDisposable(join(tmpdir(), "windline-automations-setup-"));
+  const home = temp.path;
+  const plugins = join(home, "plugins");
+  await mkdir(plugins);
+  await symlink(resolve(import.meta.dir, ".."), join(plugins, "windline-automations"));
+  await symlink(resolve(import.meta.dir, "../../agent"), join(plugins, "windline-agent"));
+  const path = join(home, "config.toml");
+  const original = '[windline-automations]\nenabled = false\nallowedPermissions = ["fixture.read"]\n';
+  await writeFile(path, original);
+  const core = await startCore({ home, cliInvocation: true, log() {} });
+  try {
+    expect(core.rejected).toEqual([]);
+    const output: string[] = [];
+    const io = { out: (line: string) => output.push(line), err: (line: string) => output.push(line) };
+    const answers: string[] = [];
+    let confirm: () => Promise<boolean> = async () => false;
+    const unexpected = async () => { throw new Error("Unexpected prompt"); };
+    const prompts: CliPrompts = {
+      async select(_, choices) {
+        const answer = answers.shift();
+        const choice = choices.find(item => item.value === answer);
+        if (!choice) throw new Error(`Missing choice ${answer}`);
+        return choice.value;
+      },
+      async text(_, options) {
+        const answer = answers.shift();
+        if (answer === undefined) throw new PromptCancelled("Cancelled.");
+        expect(options?.initialValue).toBe(answer === "America/Chicago" ? "UTC" : "25");
+        expect(options?.validate?.(answer === "America/Chicago" ? "Bad/Timezone" : "101")).toBeDefined();
+        expect(options?.validate?.(answer)).toBeUndefined();
+        return answer;
+      },
+      multiselect: unexpected,
+      password: unexpected,
+      async confirm(_, initial) {
+        expect(initial).toBe(false);
+        expect(output.at(-2)).toContain("America/Chicago");
+        expect(output.at(-1)).toContain("Existing schedules can deliver jobs again");
+        return confirm();
+      },
+    };
+    const terminal = createPluginCliHost({ interactive: true, io, prompts });
+    const pipe = createPluginCliHost({ interactive: false, io, prompts });
+    const run = (args: string[], host = terminal) => core.runPlugin("windline-automations", args, host);
+    expect(await run(["setup", "--help"], pipe)).toBe(0);
+    expect(output.at(-1)).toContain("windline plugin automations setup");
+    expect(await run(["setup"], pipe)).toBe(2);
+    expect(await run(["setup", "--json"])).toBe(2);
+    const { id: account } = core.permissions.createUser("automation-setup-fixture");
+    const read = "config.plugins.windline-automations.read";
+    const write = "config.plugins.windline-automations.write";
+    core.permissions.attachPrincipal("plugin:windline-automations", account);
+    core.permissions.grantUserPermission(account, read);
+    const permissionsBeforeSetup = core.permissions.getUserPermissions(account);
+    expect(await run(["setup"])).toBe(1);
+    expect(output.at(-1)).toContain(`windline permission grant "${account}" ${write}`);
+    expect(output.at(-1)).not.toContain(read);
+    expect(core.permissions.getUserPermissions(account)).toEqual(permissionsBeforeSetup);
+    core.permissions.grantUserPermission(account, write);
+
+    answers.push("enabled");
+    expect(await run(["setup"])).toBe(130);
+    answers.push("enabled", "America/Chicago", "12");
+    expect(await run(["setup"])).toBe(0);
+    expect(await readFile(path, "utf8")).toBe(original);
+
+    const edited = original.replace("fixture.read", "fixture.inspect");
+    confirm = async () => { await writeFile(path, edited); return true; };
+    answers.push("enabled", "America/Chicago", "12");
+    expect(await run(["setup"])).toBe(1);
+    expect(output.at(-1)).toContain("Config revision is stale");
+    expect(await readFile(path, "utf8")).toBe(edited);
+
+    confirm = async () => true;
+    answers.push("setup", "enabled", "America/Chicago", "12");
+    expect(await run([])).toBe(0);
+    expect(Bun.TOML.parse(await readFile(path, "utf8"))).toEqual({
+      "windline-automations": {
+        enabled: true, timezone: "America/Chicago", maxPerSession: 12, allowedPermissions: ["fixture.inspect"],
+      },
+    });
+    expect(output.at(-1)).toContain("windline plugin reload automations");
+    expect(answers).toEqual([]);
+  } finally { await core.stop(); }
 });
