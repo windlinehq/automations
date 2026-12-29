@@ -6,9 +6,7 @@ import { join, resolve } from "node:path";
 import { createPluginCliHost, startCore } from "@windline/core";
 import type { AgentScope, InferenceRunRequest, InferenceScopeProvider, PluginContext, PluginDefinition, ToolResult } from "@windline/sdk";
 
-test.each(["queue", "interrupt"])("a trusted Agent turn schedules delivery in %s mode in the same session through Core", async delivery => {
-  await using tmp = await mkdtempDisposable(join(tmpdir(), "windline-schedule-"));
-  const home = tmp.path;
+async function prepareFixture(home: string): Promise<string> {
   const plugins = join(home, "plugins");
   const fixture = join(plugins, "fixture");
   await mkdir(fixture, { recursive: true });
@@ -17,6 +15,13 @@ test.each(["queue", "interrupt"])("a trusted Agent turn schedules delivery in %s
   await writeFile(join(fixture, "windline.json"), JSON.stringify({
     name: "fixture", entry: "index.js", provides: ["inference@1"], want: ["agent@1", "tools@1"],
   }));
+  return fixture;
+}
+
+test.each(["queue", "interrupt"])("a trusted Agent turn schedules delivery in %s mode in the same session through Core", async delivery => {
+  await using tmp = await mkdtempDisposable(join(tmpdir(), "windline-schedule-"));
+  const home = tmp.path;
+  const fixture = await prepareFixture(home);
   const created = Promise.withResolvers<ToolResult>();
   const delivered = Promise.withResolvers<InferenceRunRequest>();
   let calls = 0;
@@ -115,14 +120,7 @@ test.each(["queue", "interrupt"])("a trusted Agent turn schedules delivery in %s
 test("cliInvocation does not start a second scheduler or claim due jobs, while preserving CLI management and session cleanup", async () => {
   await using tmp = await mkdtempDisposable(join(tmpdir(), "windline-auto-cli-"));
   const home = tmp.path;
-  const plugins = join(home, "plugins");
-  const fixture = join(plugins, "fixture");
-  await mkdir(fixture, { recursive: true });
-  await symlink(resolve(import.meta.dir, ".."), join(plugins, "windline-automations"));
-  await symlink(resolve(import.meta.dir, "../../agent"), join(plugins, "windline-agent"));
-  await writeFile(join(fixture, "windline.json"), JSON.stringify({
-    name: "fixture", entry: "index.js", provides: ["inference@1"], want: ["agent@1", "tools@1"],
-  }));
+  const fixture = await prepareFixture(home);
 
   let inferenceCalls = 0;
   const delivered = Promise.withResolvers<InferenceRunRequest>();
